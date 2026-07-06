@@ -300,7 +300,7 @@ function showModal(title, bodyHTML, actionsHTML, options = {}) {
   document.getElementById("modal-container").innerHTML = `
     <div class="modal-overlay${options.blocking ? " modal-blocking" : ""}" id="modal-overlay">
       <div class="modal fade-in${options.wide ? " modal-wide" : ""}">
-        <div class="modal-title">${title}</div>
+        <div class="modal-title">${escHtml(title)}</div>
         ${bodyHTML}
         <div class="modal-actions">${actionsHTML}</div>
       </div>
@@ -797,7 +797,7 @@ async function renderPOS(container) {
         </div>
         <div class="cat-tabs" id="category-tabs">
           <button class="cat-tab active" data-cat="">All items</button>
-          ${categories.map((c) => `<button class="cat-tab" data-cat="${c.id}">${c.name}</button>`).join("")}
+          ${categories.map((c) => `<button class="cat-tab" data-cat="${c.id}">${escHtml(c.name)}</button>`).join("")}
         </div>
         <div class="${state.posView === "list" ? "product-list" : "product-grid"}" id="product-grid"></div>
       </div>
@@ -855,15 +855,15 @@ function renderProductGrid(search = "") {
     : filtered.map((p) => isList ? `
       <div class="product-row ${p.stock_quantity <= 0 ? "disabled" : ""}" data-id="${p.id}">
         <div class="product-row-info">
-          <div class="product-tile-name">${p.name}</div>
-          ${p.description ? `<div class="product-row-desc">${p.description}</div>` : ""}
+          <div class="product-tile-name">${escHtml(p.name)}</div>
+          ${p.description ? `<div class="product-row-desc">${escHtml(p.description)}</div>` : ""}
         </div>
         <div class="product-row-stock ${p.is_low_stock ? "low" : ""}">${p.stock_quantity <= 0 ? "Out of stock" : `${p.stock_quantity} in stock`}</div>
         <div class="product-tile-price">${formatCurrency(p.price)}</div>
       </div>` : `
       <div class="product-tile ${p.stock_quantity <= 0 ? "disabled" : ""}" data-id="${p.id}">
-        <div class="product-tile-name">${p.name}</div>
-        ${p.description ? `<div class="product-tile-desc">${p.description}</div>` : ""}
+        <div class="product-tile-name">${escHtml(p.name)}</div>
+        ${p.description ? `<div class="product-tile-desc">${escHtml(p.description)}</div>` : ""}
         <div class="product-tile-price">${formatCurrency(p.price)}</div>
         <div class="product-tile-stock ${p.is_low_stock ? "low" : ""}">${p.stock_quantity <= 0 ? "Out of stock" : `${p.stock_quantity} in stock`}</div>
       </div>`).join("");
@@ -910,7 +910,7 @@ function renderCart() {
         state.cart.map((item, idx) => `
           <div class="cart-row cart-row-enter">
             <div class="cart-row-info">
-              <div class="cart-row-name">${item.name}</div>
+              <div class="cart-row-name">${escHtml(item.name)}</div>
               <div class="cart-row-price">${formatCurrency(item.price)} each</div>
             </div>
             <div class="qty-group">
@@ -983,9 +983,12 @@ async function checkout(total) {
      <button class="btn btn-primary" id="confirm-pay">Complete sale</button>`);
 
   document.getElementById("modal-cancel").addEventListener("click", closeModal);
-  document.getElementById("confirm-pay").addEventListener("click", async () => {
+  document.getElementById("confirm-pay").addEventListener("click", async (e) => {
     const amountPaid = parseFloat(document.getElementById("amount-paid").value);
     if (amountPaid < total) { notify("Insufficient payment", "error"); return; }
+    const btn = e.currentTarget;
+    if (btn.disabled) return;
+    btn.disabled = true;
     try {
       const order = await entracteAPI.createOrder({
         items: state.cart.map((c) => ({ product_id: c.product_id, quantity: c.quantity })),
@@ -1006,6 +1009,7 @@ async function checkout(total) {
       }
     } catch (err) {
       notify(err.message, "error");
+      btn.disabled = false;
     }
   });
 }
@@ -1051,8 +1055,11 @@ async function createQuotation(total) {
      <button class="btn btn-primary" id="confirm-quote">Save &amp; print</button>`);
 
   document.getElementById("modal-cancel").addEventListener("click", closeModal);
-  document.getElementById("confirm-quote").addEventListener("click", async () => {
+  document.getElementById("confirm-quote").addEventListener("click", async (e) => {
     if (!validateForm([{ id: "q-days", label: "Valid days", required: true, type: "number", min: 1 }])) return;
+    const btn = e.currentTarget;
+    if (btn.disabled) return;
+    btn.disabled = true;
     state.quotePageSize = document.getElementById("q-page-size").value;
     saveUserProfile({ quote_page_size: state.quotePageSize }).catch(() => {});
     try {
@@ -1076,6 +1083,7 @@ async function createQuotation(total) {
       }
     } catch (err) {
       notify(err.message, "error");
+      btn.disabled = false;
     }
   });
 }
@@ -1278,9 +1286,9 @@ async function renderInventory(container) {
       ? `<tr><td colspan="8" style="text-align:center;color:var(--text-muted);padding:32px">No items found</td></tr>`
       : f.map((p) => `
       <tr>
-        <td><strong>${p.name}</strong></td><td>${p.description || "N/A"}</td>
-        <td>${p.shop_name || '<span style="color:var(--text-muted)">All shops</span>'}</td>
-        <td>${p.category_name || "N/A"}</td><td>${formatCurrency(p.price)}</td>
+        <td><strong>${escHtml(p.name)}</strong></td><td>${p.description ? escHtml(p.description) : "N/A"}</td>
+        <td>${p.shop_name ? escHtml(p.shop_name) : '<span style="color:var(--text-muted)">All shops</span>'}</td>
+        <td>${p.category_name ? escHtml(p.category_name) : "N/A"}</td><td>${formatCurrency(p.price)}</td>
         <td>${p.stock_quantity}</td>
         <td>${!p.is_active || p.stock_quantity <= 0 ? '<span class="badge badge-danger">Out of stock</span>' :
           p.is_low_stock ? '<span class="badge badge-warning">Low</span>' : '<span class="badge badge-success">In stock</span>'}</td>
@@ -1350,7 +1358,7 @@ function showProductForm(product, categories, shops, onSave, defaultShopId = nul
      <div class="form-group"><label>Stock</label><input type="number" id="pf-stock" value="${product?.stock_quantity ?? 0}" min="0"></div>
      <div class="form-group"><label>Category</label>
        <select id="pf-category"><option value="">None</option>
-       ${categories.map((c) => `<option value="${c.id}" ${product?.category_id === c.id ? "selected" : ""}>${c.name}</option>`).join("")}
+       ${categories.map((c) => `<option value="${c.id}" ${product?.category_id === c.id ? "selected" : ""}>${escHtml(c.name)}</option>`).join("")}
        </select></div>`,
     `<button class="btn btn-secondary" id="modal-cancel">Cancel</button>
      <button class="btn btn-primary" id="pf-save">${isEdit ? "Update" : "Create"}</button>`);
@@ -1401,8 +1409,8 @@ async function renderOutOfStock(container) {
           <thead><tr><th>Product</th><th>Description</th><th>Price</th><th>Category</th><th>Date</th><th></th></tr></thead>
           <tbody>${records.map((r) => `
             <tr>
-              <td><strong>${r.name}</strong></td><td>${r.sku || "N/A"}</td>
-              <td>${formatCurrency(r.price)}</td><td>${r.category_name || "N/A"}</td>
+              <td><strong>${escHtml(r.name)}</strong></td><td>${r.sku ? escHtml(r.sku) : "N/A"}</td>
+              <td>${formatCurrency(r.price)}</td><td>${r.category_name ? escHtml(r.category_name) : "N/A"}</td>
               <td>${new Date(r.date_out).toLocaleString()}</td>
               <td><button class="btn btn-outline btn-sm btn-danger-outline oos-del" data-id="${r.id}">Remove</button></td>
             </tr>`).join("")}
@@ -1473,7 +1481,7 @@ async function renderOrders(container) {
             <tr>
               <td><strong>${o.order_number}</strong></td>
               <td>${new Date(o.created_at).toLocaleString()}</td>
-              <td>${o.shop_name || "N/A"}</td>
+              <td>${o.shop_name ? escHtml(o.shop_name) : "N/A"}</td>
               <td>${o.items.length}</td>
               <td>${formatCurrency(o.total)}</td>
               <td style="text-transform:capitalize">${o.payment_method}</td>
@@ -1484,8 +1492,12 @@ async function renderOrders(container) {
             </tr>`).join("");
     tbody.querySelectorAll(".view-o").forEach((b) => {
       b.addEventListener("click", async () => {
-        const order = await entracteAPI.getOrder(Number(b.dataset.id));
-        showReceiptPreview(order);
+        try {
+          const order = await entracteAPI.getOrder(Number(b.dataset.id));
+          showReceiptPreview(order);
+        } catch (err) {
+          notify(err.message, "error");
+        }
       });
     });
     tbody.querySelectorAll(".print-o").forEach((b) => {
@@ -1719,10 +1731,10 @@ async function renderUsers(container) {
       ? `<tr><td colspan="8" style="text-align:center;color:var(--text-muted);padding:32px">${t ? "No team members match your search" : "No users"}</td></tr>`
       : filtered.map((e) => `
           <tr>
-            <td><strong>${e.name}</strong></td><td>${e.username}</td>
-            <td>${e.shop_name || "N/A"}</td>
-            <td>${e.email || "N/A"}</td><td>${e.phone || "N/A"}</td>
-            <td><span class="badge ${e.role === "admin" ? "badge-admin" : "badge-success"}">${e.role}</span></td>
+            <td><strong>${escHtml(e.name)}</strong></td><td>${escHtml(e.username)}</td>
+            <td>${e.shop_name ? escHtml(e.shop_name) : "N/A"}</td>
+            <td>${e.email ? escHtml(e.email) : "N/A"}</td><td>${e.phone ? escHtml(e.phone) : "N/A"}</td>
+            <td><span class="badge ${e.role === "admin" ? "badge-admin" : "badge-success"}">${escHtml(e.role)}</span></td>
             <td>${e.is_active ? '<span class="badge badge-success">Active</span>' : '<span class="badge badge-danger">Inactive</span>'}</td>
             <td>
               <button class="btn btn-outline btn-sm edit-u" data-id="${e.id}">Edit</button>
@@ -1994,7 +2006,7 @@ async function renderQuoteBuilder(container) {
     const filtered = products.filter((p) => p.is_active !== false && (!t || productMatchesSearch(p, t)));
     grid.innerHTML = filtered.slice(0, 24).map((p) => `
       <div class="product-tile" data-id="${p.id}" style="padding:10px">
-        <div class="product-tile-name">${p.name}</div>
+        <div class="product-tile-name">${escHtml(p.name)}</div>
         <div class="product-tile-price">${formatCurrency(p.price)}</div>
       </div>`).join("");
     grid.querySelectorAll(".product-tile").forEach((tile) => {
@@ -2017,7 +2029,7 @@ async function renderQuoteBuilder(container) {
     }
     tbody.innerHTML = state.quoteCart.map((item, idx) => `
       <tr>
-        <td>${item.product_id ? item.name : `<input type="text" value="${escAttr(item.name)}" data-idx="${idx}" class="qb-name" style="width:100%;padding:4px">`}</td>
+        <td>${item.product_id ? escHtml(item.name) : `<input type="text" value="${escAttr(item.name)}" data-idx="${idx}" class="qb-name" style="width:100%;padding:4px">`}</td>
         <td><input type="number" min="1" value="${item.quantity}" data-idx="${idx}" class="qb-qty" style="width:60px;padding:4px"></td>
         <td><input type="number" min="0" step="0.01" value="${item.price}" data-idx="${idx}" class="qb-price" style="width:80px;padding:4px"></td>
         <td>${formatCurrency(item.price * item.quantity)}</td>
@@ -2031,7 +2043,7 @@ async function renderQuoteBuilder(container) {
     });
     tbody.querySelectorAll(".qb-qty").forEach((inp) => {
       inp.addEventListener("change", () => {
-        state.quoteCart[Number(inp.dataset.idx)].quantity = Math.max(1, parseInt(inp.value, 10));
+        state.quoteCart[Number(inp.dataset.idx)].quantity = Math.max(1, parseInt(inp.value, 10) || 1);
         renderQuoteLines();
         refreshQuoteBuilderPreview();
       });

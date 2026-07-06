@@ -1,3 +1,4 @@
+import logging
 import os
 import uuid
 from datetime import datetime, timedelta
@@ -7,7 +8,7 @@ from fastapi import FastAPI, Depends, HTTPException, Query, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from sqlalchemy.orm import Session, joinedload
-from sqlalchemy import func, desc, text, or_
+from sqlalchemy import func, desc, text, or_, update
 
 from database import engine, get_db, Base
 from models import (
@@ -101,12 +102,14 @@ def run_migrations():
             except Exception:
                 pass
 
+logger = logging.getLogger("entracte")
+
 app = FastAPI(title="Entracte POS API", version="2.0.0")
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -607,6 +610,8 @@ def create_order(data: OrderCreate, db: Session = Depends(get_db), user: Employe
             raise HTTPException(status_code=404, detail=f"Product {item_data.product_id} not found")
         if product.stock_quantity < item_data.quantity:
             raise HTTPException(status_code=400, detail=f"Insufficient stock for {product.name}")
+        if item_data.quantity <= 0:
+            raise HTTPException(status_code=400, detail=f"Invalid quantity for {product.name}")
         line_total = (product.price * item_data.quantity) - item_data.discount
         subtotal += line_total
         order_items.append((product, item_data, line_total))
@@ -637,12 +642,19 @@ def create_order(data: OrderCreate, db: Session = Depends(get_db), user: Employe
     db.flush()
 
     for product, item_data, line_total in order_items:
+        result = db.execute(
+            update(Product)
+            .where(Product.id == product.id, Product.stock_quantity >= item_data.quantity)
+            .values(stock_quantity=Product.stock_quantity - item_data.quantity)
+        )
+        if result.rowcount != 1:
+            db.rollback()
+            raise HTTPException(status_code=400, detail=f"Insufficient stock for {product.name}")
         db.add(OrderItem(
             order_id=order.id, product_id=product.id, product_name=product.name,
             quantity=item_data.quantity, unit_price=product.price,
             discount=item_data.discount, line_total=round(line_total, 2),
         ))
-        product.stock_quantity -= item_data.quantity
 
     db.commit()
     check_out_of_stock(db)
@@ -683,6 +695,8 @@ def get_order(order_id: int, db: Session = Depends(get_db), user: Employee = Dep
     )
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
+    if user.role == "cashier" and user.shop_id and order.shop_id and order.shop_id != user.shop_id and order.employee_id != user.id:
+        raise HTTPException(status_code=403, detail="Not authorized to view this order")
     return order
 
 
@@ -701,6 +715,8 @@ def print_order(order_id: int, db: Session = Depends(get_db), user: Employee = D
     order = db.query(Order).filter(Order.id == order_id).first()
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
+    if user.role == "cashier" and user.shop_id and order.shop_id and order.shop_id != user.shop_id and order.employee_id != user.id:
+        raise HTTPException(status_code=403, detail="Not authorized to print this order")
     emp = db.query(Employee).filter(Employee.id == order.employee_id).first() if order.employee_id else user
     settings = settings_for_employee(db, user, acting_user=user)
     logo = LOGO_PATH if os.path.exists(LOGO_PATH) else None
@@ -711,6 +727,7 @@ def print_order(order_id: int, db: Session = Depends(get_db), user: Employee = D
     try:
         print_raw(receipt_bytes, printer_for_user(user, settings))
     except Exception as e:
+        logger.exception("Print failed for order %s", order_id)
         raise HTTPException(status_code=500, detail=f"Print failed: {e}")
     return {"message": "Receipt printed"}
 
@@ -818,6 +835,8 @@ def get_quotation(quote_id: int, db: Session = Depends(get_db), user: Employee =
     quote = db.query(Quotation).filter(Quotation.id == quote_id).first()
     if not quote:
         raise HTTPException(status_code=404, detail="Quotation not found")
+    if user.role == "cashier" and quote.employee_id and quote.employee_id != user.id:
+        raise HTTPException(status_code=403, detail="Not authorized to view this quotation")
     return quote
 
 
@@ -929,7 +948,8 @@ def update_quotation(quote_id: int, data: QuotationUpdate, db: Session = Depends
         raise
     except Exception as e:
         db.rollback()
-        raise HTTPException(status_code=500, detail=f"Failed to update quotation: {e}")
+        logger.exception("Failed to update quotation %s", quote_id)
+        raise HTTPException(status_code=500, detail="Failed to update quotation")
 
 
 @app.post("/api/quotations/{quote_id}/print")
@@ -937,6 +957,8 @@ def print_quotation(quote_id: int, db: Session = Depends(get_db), user: Employee
     quote = db.query(Quotation).filter(Quotation.id == quote_id).first()
     if not quote:
         raise HTTPException(status_code=404, detail="Quotation not found")
+    if user.role == "cashier" and quote.employee_id and quote.employee_id != user.id:
+        raise HTTPException(status_code=403, detail="Not authorized to print this quotation")
     emp = db.query(Employee).filter(Employee.id == quote.employee_id).first() if quote.employee_id else user
     settings = settings_for_employee(db, emp or user, acting_user=user)
     logo = LOGO_PATH if os.path.exists(LOGO_PATH) else None
@@ -947,6 +969,7 @@ def print_quotation(quote_id: int, db: Session = Depends(get_db), user: Employee
     try:
         print_raw(receipt_bytes, printer_for_user(user, settings))
     except Exception as e:
+        logger.exception("Print failed for quotation %s", quote_id)
         raise HTTPException(status_code=500, detail=f"Print failed: {e}")
     return {"message": "Quotation printed"}
 
@@ -1238,6 +1261,7 @@ def list_printers(user: Employee = Depends(get_current_user)):
         default = win32print.GetDefaultPrinter()
         return {"printers": printers, "default": default}
     except Exception:
+        logger.warning("Could not enumerate printers", exc_info=True)
         return {"printers": [], "default": ""}
 
 

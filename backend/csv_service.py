@@ -1,5 +1,6 @@
 import csv
 import io
+import math
 from typing import Tuple, List
 
 import pandas as pd
@@ -38,7 +39,7 @@ def import_inventory_csv(db: Session, content: bytes) -> Tuple[int, int, List[st
             category_name = row_l.get("category", "General") or "General"
             sku = row_l.get("sku", "") or f"SKU-{name[:20].upper().replace(' ', '-')}-{i}"
 
-            if price < 0 or quantity < 0:
+            if not math.isfinite(price) or price < 0 or quantity < 0:
                 errors += 1
                 error_msgs.append(f"Row {i}: invalid price/quantity for '{name}'")
                 continue

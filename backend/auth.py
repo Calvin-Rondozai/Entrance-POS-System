@@ -1,10 +1,24 @@
 import os
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import bcrypt
 from jose import JWTError, jwt
 
-SECRET_KEY = os.environ.get("ENTRACTE_SECRET", "entracte-pos-production-key-change-in-deploy")
+
+def _load_or_create_secret() -> str:
+    env_secret = os.environ.get("ENTRACTE_SECRET")
+    if env_secret:
+        return env_secret
+    secret_file = Path(__file__).resolve().parent / ".secret_key"
+    if secret_file.exists():
+        return secret_file.read_text().strip()
+    secret = os.urandom(32).hex()
+    secret_file.write_text(secret)
+    return secret
+
+
+SECRET_KEY = _load_or_create_secret()
 ALGORITHM = "HS256"
 TOKEN_EXPIRE_HOURS = 168  # 7 days
 

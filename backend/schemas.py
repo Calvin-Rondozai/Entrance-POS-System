@@ -20,10 +20,10 @@ class ProductCreate(BaseModel):
     sku: Optional[str] = None
     barcode: Optional[str] = None
     description: Optional[str] = None
-    price: float
-    cost: float = 0.0
-    stock_quantity: int = 0
-    low_stock_threshold: int = 5
+    price: float = Field(ge=0)
+    cost: float = Field(default=0.0, ge=0)
+    stock_quantity: int = Field(default=0, ge=0)
+    low_stock_threshold: int = Field(default=5, ge=0)
     category_id: Optional[int] = None
     shop_id: Optional[int] = None
 
@@ -33,10 +33,10 @@ class ProductUpdate(BaseModel):
     sku: Optional[str] = None
     barcode: Optional[str] = None
     description: Optional[str] = None
-    price: Optional[float] = None
-    cost: Optional[float] = None
-    stock_quantity: Optional[int] = None
-    low_stock_threshold: Optional[int] = None
+    price: Optional[float] = Field(default=None, ge=0)
+    cost: Optional[float] = Field(default=None, ge=0)
+    stock_quantity: Optional[int] = Field(default=None, ge=0)
+    low_stock_threshold: Optional[int] = Field(default=None, ge=0)
     category_id: Optional[int] = None
     shop_id: Optional[int] = None
     is_active: Optional[bool] = None

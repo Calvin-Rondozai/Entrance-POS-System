@@ -3,9 +3,10 @@ function notify(message, type = "info", duration = 4000) {
   const toast = document.createElement("div");
   toast.className = `toast toast-${type} slide-down`;
   const icons = { success: "check-circle", error: "x-circle", warning: "alert-triangle", info: "info" };
+  const safeMessage = String(message ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   toast.innerHTML = `
     <i data-lucide="${icons[type] || "info"}"></i>
-    <span>${message}</span>
+    <span>${safeMessage}</span>
     <button class="toast-close" aria-label="Close">&times;</button>`;
   container.appendChild(toast);
   if (window.lucide) lucide.createIcons({ nodes: [toast] });
