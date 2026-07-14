@@ -1,9 +1,10 @@
-const { app, BrowserWindow, Menu, ipcMain, dialog } = require("electron");
+const { app, BrowserWindow, Menu, ipcMain, dialog, screen } = require("electron");
 const path = require("path");
 const fs = require("fs");
 const { spawn } = require("child_process");
 
 let mainWindow;
+let customerWindow = null;
 let pythonProcess;
 const isDev = process.argv.includes("--dev");
 
@@ -63,8 +64,48 @@ function createWindow() {
   mainWindow.setMenuBarVisibility(false);
   mainWindow.loadFile(path.join(__dirname, "renderer", "index.html"));
   mainWindow.once("ready-to-show", () => mainWindow.show());
+  mainWindow.on("closed", () => {
+    if (customerWindow && !customerWindow.isDestroyed()) customerWindow.close();
+  });
   if (isDev) mainWindow.webContents.openDevTools();
 }
+
+function createCustomerDisplay() {
+  if (customerWindow && !customerWindow.isDestroyed()) {
+    customerWindow.focus();
+    return;
+  }
+  const primary = screen.getPrimaryDisplay();
+  const external = screen.getAllDisplays().find((d) => d.id !== primary.id);
+  customerWindow = new BrowserWindow({
+    width: 900,
+    height: 620,
+    x: external ? external.bounds.x + 40 : undefined,
+    y: external ? external.bounds.y + 40 : undefined,
+    title: "Customer Display",
+    backgroundColor: "#0c0f14",
+    webPreferences: {
+      preload: path.join(__dirname, "preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+    autoHideMenuBar: true,
+  });
+  customerWindow.setMenuBarVisibility(false);
+  customerWindow.loadFile(path.join(__dirname, "renderer", "customer-display.html"));
+  customerWindow.on("closed", () => { customerWindow = null; });
+}
+
+ipcMain.handle("open-customer-display", () => {
+  createCustomerDisplay();
+  return true;
+});
+
+ipcMain.on("customer-cart-update", (_event, payload) => {
+  if (customerWindow && !customerWindow.isDestroyed()) {
+    customerWindow.webContents.send("customer-cart-update", payload);
+  }
+});
 
 ipcMain.handle("get-printers", async () => {
   const win = BrowserWindow.getAllWindows()[0];

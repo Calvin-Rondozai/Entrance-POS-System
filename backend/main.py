@@ -31,6 +31,7 @@ from schemas import (
     ShopCreate, ShopUpdate, ShopResponse,
     CashSessionOpen, CashSessionClose, CashSessionResponse, ShiftReconcilePreview,
     ActivityLogCreate, ActivityLogResponse, ActivityLogEvent,
+    EmailRequest,
 )
 from auth import hash_pin, verify_pin, create_access_token
 from deps import get_current_user, require_admin
@@ -39,6 +40,7 @@ from csv_service import (
     import_inventory_csv, export_products_csv,
     export_out_of_stock_csv, export_orders_csv, check_out_of_stock,
 )
+from email_service import build_receipt_email_html, send_email
 from printer import build_receipt_bytes, build_document_lines, print_raw
 
 Base.metadata.create_all(bind=engine)
@@ -145,6 +147,13 @@ def get_all_settings(db: Session) -> dict:
         "receipt_show_logo": get_setting(db, "receipt_show_logo", "true"),
         "receipt_show_tax": get_setting(db, "receipt_show_tax", "true"),
         "receipt_show_payment": get_setting(db, "receipt_show_payment", "true"),
+        "receipt_show_qr": get_setting(db, "receipt_show_qr", "true"),
+        "smtp_host": get_setting(db, "smtp_host", ""),
+        "smtp_port": get_setting(db, "smtp_port", "587"),
+        "smtp_user": get_setting(db, "smtp_user", ""),
+        "smtp_password": get_setting(db, "smtp_password", ""),
+        "smtp_from": get_setting(db, "smtp_from", ""),
+        "smtp_use_tls": get_setting(db, "smtp_use_tls", "true"),
         "quotation_valid_days": get_setting(db, "quotation_valid_days", "30"),
         "quotation_footer": get_setting(db, "quotation_footer", "This quotation is valid for the period stated above."),
         "quote_title": get_setting(db, "quote_title", "QUOTATION"),
@@ -205,6 +214,13 @@ def settings_to_response(s: dict) -> SettingsResponse:
         receipt_show_logo=_settings_bool(s["receipt_show_logo"]),
         receipt_show_tax=_settings_bool(s["receipt_show_tax"]),
         receipt_show_payment=_settings_bool(s["receipt_show_payment"]),
+        receipt_show_qr=_settings_bool(s["receipt_show_qr"]),
+        smtp_host=s["smtp_host"],
+        smtp_port=int(s["smtp_port"] or 587),
+        smtp_user=s["smtp_user"],
+        smtp_from=s["smtp_from"],
+        smtp_use_tls=_settings_bool(s["smtp_use_tls"]),
+        smtp_configured=bool(s["smtp_host"] and s["smtp_password"]),
         quotation_valid_days=int(s["quotation_valid_days"]),
         quotation_footer=s["quotation_footer"],
         quote_title=s["quote_title"],
@@ -413,6 +429,8 @@ def create_product(data: ProductCreate, db: Session = Depends(get_db), admin: Em
         payload["sku"] = _auto_sku(payload["name"])
     if db.query(Product).filter(Product.sku == payload["sku"]).first():
         raise HTTPException(status_code=400, detail="Product code already exists")
+    if payload.get("barcode") and db.query(Product).filter(Product.barcode == payload["barcode"]).first():
+        raise HTTPException(status_code=400, detail="Barcode is already assigned to another product")
     product = Product(**payload)
     db.add(product)
     db.commit()
@@ -429,6 +447,8 @@ def update_product(product_id: int, data: ProductUpdate, db: Session = Depends(g
     updates = data.model_dump(exclude_unset=True)
     if updates.get("shop_id") and not db.query(Shop).filter(Shop.id == updates["shop_id"]).first():
         raise HTTPException(status_code=400, detail="Shop not found")
+    if updates.get("barcode") and db.query(Product).filter(Product.barcode == updates["barcode"], Product.id != product_id).first():
+        raise HTTPException(status_code=400, detail="Barcode is already assigned to another product")
     for key, value in updates.items():
         setattr(product, key, value)
     db.commit()
@@ -732,6 +752,27 @@ def print_order(order_id: int, db: Session = Depends(get_db), user: Employee = D
     return {"message": "Receipt printed"}
 
 
+@app.post("/api/orders/{order_id}/email")
+def email_order(order_id: int, data: EmailRequest, db: Session = Depends(get_db), user: Employee = Depends(get_current_user)):
+    order = (
+        db.query(Order).options(joinedload(Order.items)).filter(Order.id == order_id).first()
+    )
+    if not order:
+        raise HTTPException(status_code=404, detail="Order not found")
+    if user.role == "cashier" and user.shop_id and order.shop_id and order.shop_id != user.shop_id and order.employee_id != user.id:
+        raise HTTPException(status_code=403, detail="Not authorized to email this order")
+    settings = settings_for_employee(db, user, acting_user=user)
+    try:
+        html = build_receipt_email_html(order, settings, doc_type="receipt")
+        send_email(settings, data.to, f"Receipt {order.order_number}", html)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception:
+        logger.exception("Email failed for order %s", order_id)
+        raise HTTPException(status_code=500, detail="Failed to send email")
+    return {"message": "Receipt emailed"}
+
+
 class _PreviewItem:
     def __init__(self, name, qty, price, discount=0):
         self.product_name = name
@@ -972,6 +1013,25 @@ def print_quotation(quote_id: int, db: Session = Depends(get_db), user: Employee
         logger.exception("Print failed for quotation %s", quote_id)
         raise HTTPException(status_code=500, detail=f"Print failed: {e}")
     return {"message": "Quotation printed"}
+
+
+@app.post("/api/quotations/{quote_id}/email")
+def email_quotation(quote_id: int, data: EmailRequest, db: Session = Depends(get_db), user: Employee = Depends(get_current_user)):
+    quote = db.query(Quotation).options(joinedload(Quotation.items)).filter(Quotation.id == quote_id).first()
+    if not quote:
+        raise HTTPException(status_code=404, detail="Quotation not found")
+    if user.role == "cashier" and quote.employee_id and quote.employee_id != user.id:
+        raise HTTPException(status_code=403, detail="Not authorized to email this quotation")
+    settings = settings_for_employee(db, user, acting_user=user)
+    try:
+        html = build_receipt_email_html(quote, settings, doc_type="quotation")
+        send_email(settings, data.to, f"Quotation {quote.quote_number}", html)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception:
+        logger.exception("Email failed for quotation %s", quote_id)
+        raise HTTPException(status_code=500, detail="Failed to send email")
+    return {"message": "Quotation emailed"}
 
 
 # --- Shops ---
@@ -1286,6 +1346,13 @@ def update_settings(data: SettingsUpdate, db: Session = Depends(get_db), admin: 
         "receipt_show_logo": str(data.receipt_show_logo).lower() if data.receipt_show_logo is not None else None,
         "receipt_show_tax": str(data.receipt_show_tax).lower() if data.receipt_show_tax is not None else None,
         "receipt_show_payment": str(data.receipt_show_payment).lower() if data.receipt_show_payment is not None else None,
+        "receipt_show_qr": str(data.receipt_show_qr).lower() if data.receipt_show_qr is not None else None,
+        "smtp_host": data.smtp_host,
+        "smtp_port": str(data.smtp_port) if data.smtp_port is not None else None,
+        "smtp_user": data.smtp_user,
+        "smtp_password": data.smtp_password,
+        "smtp_from": data.smtp_from,
+        "smtp_use_tls": str(data.smtp_use_tls).lower() if data.smtp_use_tls is not None else None,
         "quotation_valid_days": str(data.quotation_valid_days) if data.quotation_valid_days is not None else None,
         "quotation_footer": data.quotation_footer,
         "quote_title": data.quote_title,

@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: file:;">
+  <title>Customer Display</title>
+  <style>
+    html, body { height: 100%; overflow: hidden; background: #0c0f14; color: #fff; }
+    .cd-shell { display: flex; flex-direction: column; height: 100vh; padding: 32px 40px; }
+    .cd-brand { display: flex; align-items: center; gap: 10px; margin-bottom: 24px; }
+    .cd-brand img { width: 40px; height: 40px; object-fit: contain; }
+    .cd-brand span { font-size: 1.1rem; font-weight: 700; }
+    .cd-items { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+    .cd-item { display: flex; justify-content: space-between; padding: 12px 16px; background: #151a24; border-radius: 10px; font-size: 1.05rem; }
+    .cd-item-name { font-weight: 600; }
+    .cd-item-qty { color: #8b95a8; font-size: .85rem; margin-left: 8px; }
+    .cd-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #6b7a90; gap: 12px; }
+    .cd-empty img { width: 120px; opacity: .5; }
+    .cd-footer { border-top: 1px solid #2a3142; padding-top: 18px; margin-top: 18px; }
+    .cd-total-row { display: flex; justify-content: space-between; font-size: 2.2rem; font-weight: 800; }
+    .cd-sub-row { display: flex; justify-content: space-between; font-size: .95rem; color: #8b95a8; margin-bottom: 4px; }
+    .cd-success { position: fixed; inset: 0; background: #0c0f14; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; }
+    .cd-success .check { width: 96px; height: 96px; border-radius: 50%; background: #00875A; display: flex; align-items: center; justify-content: center; font-size: 3rem; animation: cdPop .4s cubic-bezier(.34,1.56,.64,1); }
+    @keyframes cdPop { from { transform: scale(0); } to { transform: scale(1); } }
+    .cd-success .amount { font-size: 2rem; font-weight: 800; }
+    .cd-success .thanks { color: #8b95a8; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div class="cd-shell" id="cd-idle">
+    <div class="cd-brand"><img src="ES.png" alt=""><span id="cd-store-name">Entracte POS</span></div>
+    <div class="cd-items" id="cd-items"></div>
+    <div class="cd-empty hidden" id="cd-empty"><img src="ES.png" alt=""><div>Welcome! Your order will appear here.</div></div>
+    <div class="cd-footer">
+      <div class="cd-sub-row"><span>Subtotal</span><span id="cd-subtotal">$0.00</span></div>
+      <div class="cd-sub-row"><span>Tax</span><span id="cd-tax">$0.00</span></div>
+      <div class="cd-total-row"><span>Total</span><span id="cd-total">$0.00</span></div>
+    </div>
+  </div>
+
+  <div class="cd-success hidden" id="cd-success">
+    <div class="check">✓</div>
+    <div class="amount" id="cd-success-amount">$0.00</div>
+    <div class="thanks">Thank you for your purchase!</div>
+  </div>
+
+  <script src="customer-display.js"></script>
+</body>
+</html>

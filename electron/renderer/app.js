@@ -114,6 +114,64 @@ function debounce(fn, ms) {
   return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), ms); };
 }
 
+// --- Sound feedback ---
+let audioCtx = null;
+function soundsEnabled() { return localStorage.getItem("entracte_sound") !== "off"; }
+function setSoundsEnabled(on) { localStorage.setItem("entracte_sound", on ? "on" : "off"); }
+function playTone(freq, durationMs, type = "sine", gainVal = 0.08) {
+  if (!soundsEnabled()) return;
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = type;
+    osc.frequency.value = freq;
+    gain.gain.value = gainVal;
+    osc.connect(gain).connect(audioCtx.destination);
+    const now = audioCtx.currentTime;
+    gain.gain.setValueAtTime(gainVal, now);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + durationMs / 1000);
+    osc.start(now);
+    osc.stop(now + durationMs / 1000);
+  } catch { /* audio unavailable */ }
+}
+function playScanBeep() { playTone(1200, 70, "square", 0.05); }
+function playSuccessChime() { playTone(880, 120); setTimeout(() => playTone(1320, 180), 110); }
+
+function syncCustomerDisplay(status = "idle", extra = {}) {
+  if (!window.electronAPI?.sendCustomerUpdate) return;
+  const taxRate = (state.settings?.tax_rate || 0) / 100;
+  const subtotal = state.cart.reduce((s, i) => s + i.price * i.quantity, 0);
+  window.electronAPI.sendCustomerUpdate({
+    status,
+    items: state.cart.map((i) => ({ name: i.name, price: i.price, quantity: i.quantity })),
+    subtotal,
+    tax: subtotal * taxRate,
+    total: subtotal + subtotal * taxRate,
+    currency: state.settings?.currency || "USD",
+    storeName: state.settings?.store_name || "Entracte POS",
+    ...extra,
+  });
+}
+
+function showSaleSuccess(order) {
+  playSuccessChime();
+  const overlay = document.createElement("div");
+  overlay.className = "sale-success-overlay";
+  overlay.innerHTML = `
+    <div class="sale-success-card">
+      <div class="sale-success-check"><i data-lucide="check"></i></div>
+      <div class="sale-success-total">${formatCurrency(order.total)}</div>
+      <div class="sale-success-sub">Sale complete &middot; #${escHtml(order.order_number)}</div>
+    </div>`;
+  document.body.appendChild(overlay);
+  icons();
+  return new Promise((resolve) => {
+    overlay.addEventListener("click", () => { overlay.remove(); resolve(); });
+    setTimeout(() => { overlay.remove(); resolve(); }, 1100);
+  });
+}
+
 function escAttr(str) {
   return String(str || "").replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 }
@@ -151,6 +209,25 @@ function confirmDialog(message, { title = "Confirm", confirmLabel = "Confirm", d
     document.getElementById("confirm-cancel").addEventListener("click", () => done(false));
     document.getElementById("confirm-ok").addEventListener("click", () => done(true));
     icons();
+  });
+}
+
+function promptDialog(title, label, defaultValue = "", { type = "text", placeholder = "" } = {}) {
+  return new Promise((resolve) => {
+    let resolved = false;
+    const done = (val) => { if (resolved) return; resolved = true; closeModal(); resolve(val); };
+    showModal(title,
+      `<div class="form-group"><label>${escHtml(label)}</label>
+       <input type="${escAttr(type)}" id="prompt-input" value="${escAttr(defaultValue)}" placeholder="${escAttr(placeholder)}"></div>`,
+      `<button type="button" class="btn btn-secondary" id="prompt-cancel">Cancel</button>
+       <button type="button" class="btn btn-primary" id="prompt-ok">OK</button>`);
+    const input = document.getElementById("prompt-input");
+    document.getElementById("prompt-cancel").addEventListener("click", () => done(null));
+    document.getElementById("prompt-ok").addEventListener("click", () => done(input.value.trim() || null));
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); done(input.value.trim() || null); } });
+    icons();
+    input.focus();
+    input.select();
   });
 }
 
@@ -236,6 +313,12 @@ function getSettingsFromForm(prefix = "set") {
     receipt_show_logo: document.getElementById(`${prefix}-show-logo`)?.checked,
     receipt_show_tax: document.getElementById(`${prefix}-show-tax`)?.checked,
     receipt_show_payment: document.getElementById(`${prefix}-show-payment`)?.checked,
+    receipt_show_qr: document.getElementById(`${prefix}-show-qr`)?.checked,
+    smtp_host: document.getElementById(`${prefix}-smtp-host`)?.value,
+    smtp_port: parseInt(document.getElementById(`${prefix}-smtp-port`)?.value || "587", 10),
+    smtp_user: document.getElementById(`${prefix}-smtp-user`)?.value,
+    smtp_from: document.getElementById(`${prefix}-smtp-from`)?.value,
+    smtp_use_tls: document.getElementById(`${prefix}-smtp-tls`)?.checked,
   };
 }
 
@@ -382,8 +465,24 @@ function navigateTo(page) {
   logActivity(`Opened ${page} page`, page);
 }
 
+function skeletonFor(pageName) {
+  if (pageName === "pos") {
+    return `<div class="skeleton-grid">${Array.from({ length: 12 }, () => '<div class="skeleton skeleton-tile"></div>').join("")}</div>`;
+  }
+  if (pageName === "dashboard") {
+    return `<div class="skeleton-stats">${Array.from({ length: 6 }, () => '<div class="skeleton skeleton-stat"></div>').join("")}</div>
+      <div class="skeleton-rows" style="padding-top:0">
+        <div class="skeleton skeleton-row" style="height:200px"></div>
+      </div>`;
+  }
+  return `<div class="skeleton-rows">
+    <div class="skeleton skeleton-row w-40" style="height:28px"></div>
+    ${Array.from({ length: 6 }, () => '<div class="skeleton skeleton-row"></div>').join("")}
+  </div>`;
+}
+
 async function runPage(renderFn, container, pageName = "") {
-  container.innerHTML = `<div class="page-loading"><div class="spinner" style="margin:60px auto"></div></div>`;
+  container.innerHTML = skeletonFor(pageName);
   try {
     await renderFn(container);
   } catch (err) {
@@ -773,7 +872,6 @@ document.getElementById("logout-btn").addEventListener("click", async () => {
 
 // --- POS ---
 async function renderPOS(container) {
-  container.innerHTML = `<div class="pos-layout" id="pos-root"><div style="padding:40px;text-align:center"><div class="spinner" style="margin:0 auto"></div></div></div>`;
   const [products, categories] = await Promise.all([
     entracteAPI.getProducts(),
     entracteAPI.getCategories(),
@@ -889,6 +987,7 @@ function addToCart(product) {
     if (product.stock_quantity <= 0) return;
     state.cart.push({ product_id: product.id, name: product.name, price: product.price, quantity: 1 });
   }
+  playScanBeep();
   renderCart();
 }
 
@@ -969,6 +1068,45 @@ function renderCart() {
   document.getElementById("quote-btn")?.addEventListener("click", () => createQuotation(total));
   document.getElementById("end-shift-btn")?.addEventListener("click", showEndShiftModal);
   icons();
+  syncCustomerDisplay();
+}
+
+function quickCashAmounts(total) {
+  const denoms = [5, 10, 20, 50, 100, 200];
+  const rounded = new Set();
+  for (const d of denoms) {
+    const up = Math.ceil(total / d) * d;
+    if (up > total) rounded.add(up);
+  }
+  return [total, ...Array.from(rounded).sort((a, b) => a - b).slice(0, 3)];
+}
+
+function bindKeypad(container, inputId) {
+  const input = container.querySelector ? container.querySelector(`#${inputId}`) : document.getElementById(inputId);
+  const type = (ch) => {
+    let v = input.value === "0" ? "" : input.value;
+    if (ch === "." && v.includes(".")) return;
+    if (ch === "⌫") { input.value = v.slice(0, -1) || "0"; return; }
+    if (ch === "C") { input.value = "0"; return; }
+    input.value = v + ch;
+  };
+  container.querySelectorAll(".keypad-btn").forEach((btn) => {
+    btn.addEventListener("click", () => { type(btn.dataset.key); input.dispatchEvent(new Event("input")); });
+  });
+  container.querySelectorAll(".keypad-quick-btn").forEach((btn) => {
+    btn.addEventListener("click", () => { input.value = btn.dataset.amount; input.dispatchEvent(new Event("input")); });
+  });
+}
+
+function keypadHtml(quickAmounts, currency) {
+  const keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", ".", "0", "⌫"];
+  return `
+    <div class="keypad-quick">
+      ${quickAmounts.map((a) => `<button type="button" class="keypad-quick-btn" data-amount="${a.toFixed(2)}">${formatCurrency(a)}</button>`).join("")}
+    </div>
+    <div class="keypad-grid" style="margin-top:10px">
+      ${keys.map((k) => `<button type="button" class="keypad-btn" data-key="${k}">${k}</button>`).join("")}
+    </div>`;
 }
 
 async function checkout(total) {
@@ -977,10 +1115,14 @@ async function checkout(total) {
   }
   showModal("Complete payment",
     `<div class="form-group"><label>Amount received</label>
-     <input type="number" id="amount-paid" value="${total.toFixed(2)}" step="0.01" min="${total.toFixed(2)}"></div>
-     <div class="summary-line total"><span>Total due</span><span>${formatCurrency(total)}</span></div>`,
+     <input type="${state.paymentMethod === "cash" ? "text" : "number"}" inputmode="decimal" id="amount-paid" class="${state.paymentMethod === "cash" ? "keypad-display" : ""}" value="${total.toFixed(2)}" step="0.01" min="0"></div>
+     ${state.paymentMethod === "cash" ? keypadHtml(quickCashAmounts(total)) : ""}
+     <div class="summary-line total" style="margin-top:14px"><span>Total due</span><span>${formatCurrency(total)}</span></div>`,
     `<button class="btn btn-secondary" id="modal-cancel">Cancel</button>
      <button class="btn btn-primary" id="confirm-pay">Complete sale</button>`);
+  if (state.paymentMethod === "cash") {
+    bindKeypad(document.getElementById("modal-container"), "amount-paid");
+  }
 
   document.getElementById("modal-cancel").addEventListener("click", closeModal);
   document.getElementById("confirm-pay").addEventListener("click", async (e) => {
@@ -996,10 +1138,12 @@ async function checkout(total) {
         amount_paid: amountPaid,
       });
       closeModal();
+      syncCustomerDisplay("success", { total: order.total, orderNumber: order.order_number });
       state.cart = [];
       state.products = await entracteAPI.getProducts();
       renderCart();
       logActivity("Completed sale", "pos", `order=${order.order_number}, total=${order.total}`);
+      await showSaleSuccess(order);
       try {
         await entracteAPI.printOrder(order.id);
         notify(`Sale complete. Receipt printed (#${order.order_number})`, "success");
@@ -1022,10 +1166,12 @@ function showDocPreview(doc, docType = "receipt") {
   const html = receiptPreview.buildDocHtml(doc, ctx.settings, docType, ctx.preparedBy, pageSize);
   const title = docType === "quotation" ? (doc.quote_number || "Quotation") : "Receipt";
   const fileTitle = docType === "quotation" ? `Quotation-${doc.quote_number || doc.id || "preview"}` : `Receipt-${doc.order_number || doc.id || "preview"}`;
+  const canEmail = doc.id && !String(doc.id).toString().includes("preview");
   showModal(docType === "quotation" ? "Quotation" : "Receipt",
     `<div class="receipt-preview-wrap">${html}</div>`,
     `<button class="btn btn-secondary" id="modal-save-pdf"><i data-lucide="file-down"></i> Save PDF</button>
      <button class="btn btn-secondary" id="modal-save-word"><i data-lucide="file-text"></i> Save Word</button>
+     ${canEmail ? `<button class="btn btn-secondary" id="modal-email"><i data-lucide="mail"></i> Email</button>` : ""}
      <button class="btn btn-secondary" id="modal-print">Print</button>
      <button class="btn btn-primary" id="modal-done">Done</button>`,
     docType === "quotation" ? { wide: true } : {});
@@ -1033,7 +1179,21 @@ function showDocPreview(doc, docType = "receipt") {
   document.getElementById("modal-save-pdf")?.addEventListener("click", () => receiptPreview.saveDocument(receiptPreview.applyLogo(html), fileTitle, pageSize, docType));
   document.getElementById("modal-save-word")?.addEventListener("click", () => receiptPreview.saveWord(receiptPreview.applyLogo(html), fileTitle, pageSize, docType));
   document.getElementById("modal-print")?.addEventListener("click", () => receiptPreview.printHtml(receiptPreview.applyLogo(html), title, pageSize, docType));
+  document.getElementById("modal-email")?.addEventListener("click", () => promptEmailDocument(doc, docType));
   document.getElementById("modal-done")?.addEventListener("click", closeModal);
+}
+
+async function promptEmailDocument(doc, docType) {
+  const prefill = docType === "quotation" ? (doc.customer_email || "") : "";
+  const email = await promptDialog("Email this document", "Recipient email address", prefill, { type: "email", placeholder: "customer@example.com" });
+  if (!email) return;
+  try {
+    if (docType === "quotation") await entracteAPI.emailQuotation(doc.id, email);
+    else await entracteAPI.emailOrder(doc.id, email);
+    notify(`Emailed to ${email}`, "success");
+  } catch (err) {
+    notify(err.message, "error");
+  }
 }
 
 async function createQuotation(total) {
@@ -1092,9 +1252,39 @@ function showReceiptPreview(order) {
   showDocPreview(order, "receipt");
 }
 
+function buildTrendChartSvg(salesByDay) {
+  const w = 600, h = 160, pad = 12;
+  const vals = salesByDay.map((d) => Number(d.sales) || 0);
+  const max = Math.max(...vals, 1);
+  const n = Math.max(vals.length, 1);
+  const stepX = (w - pad * 2) / Math.max(n - 1, 1);
+  const points = vals.map((v, i) => {
+    const x = pad + i * stepX;
+    const y = h - pad - (v / max) * (h - pad * 2);
+    return [x, y];
+  });
+  const linePath = points.map(([x, y], i) => `${i === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
+  const areaPath = points.length
+    ? `${linePath} L${points[points.length - 1][0].toFixed(1)},${h - pad} L${points[0][0].toFixed(1)},${h - pad} Z`
+    : "";
+  const dots = points.map(([x, y]) => `<circle class="trend-dot" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.5"></circle>`).join("");
+  const labels = salesByDay.map((d) => `<span>${escHtml(d.date.slice(5))}</span>`).join("");
+  return `<div class="trend-chart-wrap">
+    <svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
+      <defs><linearGradient id="trendGradient" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="var(--sq-blue)" stop-opacity="0.35"></stop>
+        <stop offset="100%" stop-color="var(--sq-blue)" stop-opacity="0"></stop>
+      </linearGradient></defs>
+      <path class="trend-area" d="${areaPath}"></path>
+      <path class="trend-line" d="${linePath}"></path>
+      ${dots}
+    </svg>
+    <div style="display:flex;justify-content:space-between;font-size:.65rem;color:var(--text-muted);padding:0 ${pad}px">${labels}</div>
+  </div>`;
+}
+
 // --- Dashboard ---
 async function renderDashboard(container) {
-  container.innerHTML = `<div class="page-body"><div class="spinner" style="margin:40px auto"></div></div>`;
   try {
     const [statsR, topR, salesR, cashierR, sessionsR] = await Promise.allSettled([
       entracteAPI.getDashboard(),
@@ -1112,26 +1302,32 @@ async function renderDashboard(container) {
     const cashierSales = cashierR.status === "fulfilled" ? cashierR.value : [];
     const shiftReports = (sessionsR.status === "fulfilled" ? sessionsR.value : [])
       .filter((r) => r.status === "closed");
-    const maxSales = Math.max(...salesByDay.map((d) => d.sales), 1);
     const maxCashier = Math.max(...cashierSales.map((c) => c.total_sales), 1);
 
+    const avgTicket = stats.today_orders > 0 ? stats.today_sales / stats.today_orders : 0;
     container.innerHTML = `
     <div class="page-header"><div class="page-title">Dashboard</div></div>
     <div class="page-body fade-in page-enter">
+      <div class="hero-card">
+        <div>
+          <div class="hero-card-label">Today at a glance</div>
+          <div class="hero-card-value">${formatCurrency(stats.today_sales)}</div>
+        </div>
+        <div class="hero-card-metrics">
+          <div class="hero-metric"><div class="hero-metric-val">${stats.today_orders}</div><div class="hero-metric-lbl">Orders</div></div>
+          <div class="hero-metric"><div class="hero-metric-val">${formatCurrency(avgTicket)}</div><div class="hero-metric-lbl">Avg ticket</div></div>
+          <div class="hero-metric"><div class="hero-metric-val">${formatCurrency(stats.week_sales)}</div><div class="hero-metric-lbl">This week</div></div>
+        </div>
+      </div>
       <div class="stats-row">
-        <div class="stat-card stat-enter"><div class="stat-label">Today</div><div class="stat-value blue">${formatCurrency(stats.today_sales)}</div></div>
-        <div class="stat-card stat-enter"><div class="stat-label">Orders today</div><div class="stat-value">${stats.today_orders}</div></div>
-        <div class="stat-card stat-enter"><div class="stat-label">This week</div><div class="stat-value green">${formatCurrency(stats.week_sales)}</div></div>
         <div class="stat-card stat-enter"><div class="stat-label">This month</div><div class="stat-value">${formatCurrency(stats.month_sales)}</div></div>
         <div class="stat-card stat-enter"><div class="stat-label">Low stock</div><div class="stat-value orange">${stats.low_stock_count}</div></div>
         <div class="stat-card stat-enter"><div class="stat-label">Out of stock</div><div class="stat-value orange">${stats.out_of_stock_count}</div></div>
       </div>
       <div class="charts-grid">
         <div class="card"><div class="card-title">Sales · last 7 days</div>
-          <div class="bar-chart">${salesByDay.map((d) => `
-            <div class="bar-col"><div class="bar-fill" style="height:${(d.sales / maxSales) * 100}%"></div>
-            <div class="bar-label">${d.date.slice(5)}</div></div>`).join("")}
-          </div></div>
+          ${buildTrendChartSvg(salesByDay)}
+        </div>
         <div class="card"><div class="card-title">Cashier sales ranking (30 days)</div>
           ${cashierSales.length === 0 ? '<p style="color:var(--text-muted);font-size:.875rem">No sales data yet</p>' : `
             <div class="cashier-chart">${cashierSales.map((c, i) => `
@@ -1272,7 +1468,7 @@ async function renderInventory(container) {
         </div>
       </div>
       <table class="data-table">
-        <thead><tr><th>Product</th><th>Description</th><th>Shop</th><th>Category</th><th>Price</th><th>Stock</th><th>Status</th><th></th></tr></thead>
+        <thead><tr><th>Product</th><th>Barcode</th><th>Description</th><th>Shop</th><th>Category</th><th>Price</th><th>Stock</th><th>Status</th><th></th></tr></thead>
         <tbody id="inv-body"></tbody>
       </table>
     </div>`;
@@ -1283,10 +1479,12 @@ async function renderInventory(container) {
     if (shopFilter === "shared") f = f.filter((p) => !p.shop_id);
     if (search) f = f.filter((p) => productMatchesSearch(p, search));
     document.getElementById("inv-body").innerHTML = f.length === 0
-      ? `<tr><td colspan="8" style="text-align:center;color:var(--text-muted);padding:32px">No items found</td></tr>`
+      ? `<tr><td colspan="9" style="text-align:center;color:var(--text-muted);padding:32px">No items found</td></tr>`
       : f.map((p) => `
       <tr>
-        <td><strong>${escHtml(p.name)}</strong></td><td>${p.description ? escHtml(p.description) : "N/A"}</td>
+        <td><strong>${escHtml(p.name)}</strong></td>
+        <td>${p.barcode ? `<code>${escHtml(p.barcode)}</code>` : '<span style="color:var(--text-muted)">None</span>'}</td>
+        <td>${p.description ? escHtml(p.description) : "N/A"}</td>
         <td>${p.shop_name ? escHtml(p.shop_name) : '<span style="color:var(--text-muted)">All shops</span>'}</td>
         <td>${p.category_name ? escHtml(p.category_name) : "N/A"}</td><td>${formatCurrency(p.price)}</td>
         <td>${p.stock_quantity}</td>
@@ -1488,8 +1686,10 @@ async function renderOrders(container) {
               <td>
                 <button class="btn btn-outline btn-sm view-o" data-id="${o.id}">View</button>
                 <button class="btn btn-outline btn-sm print-o" data-id="${o.id}">Print</button>
+                <button class="btn btn-outline btn-sm email-o" data-id="${o.id}"><i data-lucide="mail"></i></button>
               </td>
             </tr>`).join("");
+    icons();
     tbody.querySelectorAll(".view-o").forEach((b) => {
       b.addEventListener("click", async () => {
         try {
@@ -1509,6 +1709,16 @@ async function renderOrders(container) {
       if (isSessionError(e)) return;
       notify(e.message, "error");
     }
+      });
+    });
+    tbody.querySelectorAll(".email-o").forEach((b) => {
+      b.addEventListener("click", async () => {
+        try {
+          const order = await entracteAPI.getOrder(Number(b.dataset.id));
+          promptEmailDocument(order, "receipt");
+        } catch (err) {
+          notify(err.message, "error");
+        }
       });
     });
   };
@@ -2154,6 +2364,7 @@ async function renderQuotations(container) {
                 <button class="btn btn-outline btn-sm edit-q" data-id="${q.id}">Edit</button>
                 <button class="btn btn-outline btn-sm view-q" data-id="${q.id}">View</button>
                 <button class="btn btn-outline btn-sm print-q" data-id="${q.id}">Print</button>
+                <button class="btn btn-outline btn-sm email-q" data-id="${q.id}"><i data-lucide="mail"></i></button>
               </td>
             </tr>`).join("")}
         </tbody>
@@ -2209,6 +2420,16 @@ async function renderQuotations(container) {
       const ctx = getReceiptContext();
       const html = receiptPreview.buildQuotationHtml(q, ctx.settings, ctx.preparedBy, state.quotePageSize);
       receiptPreview.printHtml(receiptPreview.applyLogo(html), `Quotation ${q.quote_number}`, state.quotePageSize, "quotation");
+    });
+  });
+  document.querySelectorAll(".email-q").forEach((b) => {
+    b.addEventListener("click", async () => {
+      try {
+        const q = await entracteAPI.getQuotation(Number(b.dataset.id));
+        promptEmailDocument(q, "quotation");
+      } catch (err) {
+        notify(err.message, "error");
+      }
     });
   });
 }
@@ -2360,6 +2581,7 @@ async function renderSettings(container) {
           <button class="settings-tab" data-tab="appearance">Appearance</button>
           <button class="settings-tab" data-tab="receipt">Receipt</button>
           <button class="settings-tab" data-tab="quotation">Quotation</button>
+          <button class="settings-tab" data-tab="email">Email</button>
         </div>
 
         <div class="settings-panel active" id="panel-general">
@@ -2382,6 +2604,10 @@ async function renderSettings(container) {
             <div><strong>Dark theme</strong><div style="font-size:.8rem;color:var(--text-secondary);margin-top:2px">Your personal display preference (does not affect other users)</div></div>
             <button type="button" class="theme-switch ${(state.user?.theme || "light") === "dark" ? "on" : ""}" id="set-theme-dark" aria-label="Toggle dark theme"></button>
           </div>
+          <div class="theme-toggle-row" style="margin-top:10px">
+            <div><strong>Sound feedback</strong><div style="font-size:.8rem;color:var(--text-secondary);margin-top:2px">Beep on scan/add and a chime on completed sales, on this device only</div></div>
+            <button type="button" class="theme-switch ${soundsEnabled() ? "on" : ""}" id="set-sound-toggle" aria-label="Toggle sound feedback"></button>
+          </div>
         </div>
 
         <div class="settings-panel" id="panel-receipt">
@@ -2393,6 +2619,7 @@ async function renderSettings(container) {
           <label class="form-check"><input type="checkbox" id="set-show-logo" ${s.receipt_show_logo !== false ? "checked" : ""}> Show logo</label>
           <label class="form-check"><input type="checkbox" id="set-show-tax" ${s.receipt_show_tax !== false ? "checked" : ""}> Show tax line</label>
           <label class="form-check"><input type="checkbox" id="set-show-payment" ${s.receipt_show_payment !== false ? "checked" : ""}> Show payment details</label>
+          <label class="form-check"><input type="checkbox" id="set-show-qr" ${s.receipt_show_qr !== false ? "checked" : ""}> Show QR code (order lookup)</label>
         </div>
 
         <div class="settings-panel" id="panel-quotation">
@@ -2405,6 +2632,19 @@ async function renderSettings(container) {
           <div class="form-group"><label>Contact line</label><input id="set-quote-contact" value="${escAttr(s.quote_contact_line || "")}"></div>
           <label class="form-check"><input type="checkbox" id="set-quote-acceptance" ${s.quote_show_acceptance !== false ? "checked" : ""}> Show customer acceptance block</label>
           <label class="form-check"><input type="checkbox" id="set-quote-prepared" ${s.quote_show_prepared_by !== false ? "checked" : ""}> Show prepared by</label>
+        </div>
+
+        <div class="settings-panel" id="panel-email">
+          <p style="font-size:.8rem;color:var(--text-secondary);margin-bottom:16px">
+            Configure an SMTP account to email receipts and quotations to customers.
+            ${s.smtp_configured ? '<span class="badge badge-success" style="margin-left:6px">Configured</span>' : '<span class="badge badge-warning" style="margin-left:6px">Not configured</span>'}
+          </p>
+          <div class="form-group"><label>SMTP host</label><input id="set-smtp-host" value="${escAttr(s.smtp_host || "")}" placeholder="smtp.gmail.com"></div>
+          <div class="form-group"><label>Port</label><input type="number" id="set-smtp-port" value="${s.smtp_port || 587}"></div>
+          <div class="form-group"><label>Username</label><input id="set-smtp-user" value="${escAttr(s.smtp_user || "")}"></div>
+          <div class="form-group"><label>Password</label><input type="password" id="set-smtp-password" placeholder="${s.smtp_configured ? "•••••••• (unchanged)" : "App password"}"></div>
+          <div class="form-group"><label>From address</label><input id="set-smtp-from" value="${escAttr(s.smtp_from || "")}" placeholder="receipts@yourstore.com"></div>
+          <label class="form-check"><input type="checkbox" id="set-smtp-tls" ${s.smtp_use_tls !== false ? "checked" : ""}> Use TLS</label>
         </div>
 
         <button class="btn btn-primary" id="save-settings" style="margin-top:20px">Save settings</button>
@@ -2465,6 +2705,13 @@ async function renderSettings(container) {
     } catch (err) { notify(err.message, "error"); }
   });
 
+  document.getElementById("set-sound-toggle").addEventListener("click", (e) => {
+    e.currentTarget.classList.toggle("on");
+    const on = e.currentTarget.classList.contains("on");
+    setSoundsEnabled(on);
+    if (on) playSuccessChime();
+  });
+
   document.getElementById("refresh-printers").addEventListener("click", async () => {
     const list = await loadPrinters();
     const sel = document.getElementById("set-printer");
@@ -2486,6 +2733,8 @@ async function renderSettings(container) {
       const payload = getSettingsFromForm("set");
       payload.currency = document.getElementById("set-currency").value;
       payload.printer_name = document.getElementById("set-printer").value;
+      const smtpPassword = document.getElementById("set-smtp-password")?.value;
+      if (smtpPassword) payload.smtp_password = smtpPassword;
       state.settings = await entracteAPI.updateSettings(payload);
       document.getElementById("store-name-display").textContent = state.settings.store_name;
       refreshPreview();
@@ -2517,11 +2766,139 @@ document.getElementById("clear-session-btn")?.addEventListener("click", () => {
 });
 
 // Init — always start at login screen
-document.addEventListener("DOMContentLoaded", () => {
+document.addEventListener("DOMContentLoaded", async () => {
   entracteAPI.clearToken();
   window.__currentPage = "login";
   document.documentElement.setAttribute("data-theme", "dark");
   initSidebar();
   document.getElementById("sidebar-end-shift")?.addEventListener("click", () => showEndShiftModal());
+  document.getElementById("sidebar-customer-display")?.addEventListener("click", async () => {
+    if (!window.electronAPI?.openCustomerDisplay) {
+      notify("Customer display is only available in the desktop app", "warning");
+      return;
+    }
+    await window.electronAPI.openCustomerDisplay();
+    syncCustomerDisplay();
+  });
   icons();
+  initCommandPalette();
+  await runBootSplash();
 });
+
+// --- Command palette (Ctrl/Cmd+K) ---
+function initCommandPalette() {
+  window.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      if (state.user) openCommandPalette();
+    }
+    if (e.key === "Escape") closeCommandPalette();
+  });
+}
+
+function closeCommandPalette() {
+  document.getElementById("cmdk-overlay")?.remove();
+}
+
+function commandPaletteItems(query) {
+  const q = query.trim().toLowerCase();
+  const navItems = (isAdmin() ? ADMIN_NAV : CASHIER_NAV).map((n) => ({
+    type: "nav", icon: n.icon, label: n.label, meta: "Go to page", page: n.page,
+  }));
+  let items = navItems;
+  if (q) items = navItems.filter((n) => n.label.toLowerCase().includes(q));
+
+  let productItems = [];
+  if (q && state.products?.length) {
+    productItems = state.products
+      .filter((p) => productMatchesSearch(p, q))
+      .slice(0, 6)
+      .map((p) => ({
+        type: "product", icon: "shopping-cart", label: p.name,
+        meta: p.stock_quantity > 0 ? formatCurrency(p.price) : "Out of stock", product: p,
+      }));
+  }
+  return { navItems: items, productItems };
+}
+
+function openCommandPalette() {
+  closeCommandPalette();
+  const overlay = document.createElement("div");
+  overlay.className = "cmdk-overlay";
+  overlay.id = "cmdk-overlay";
+  overlay.innerHTML = `
+    <div class="cmdk-box">
+      <div class="cmdk-input-wrap">
+        <i data-lucide="search"></i>
+        <input id="cmdk-input" placeholder="Search pages or products…" autocomplete="off">
+        <span class="cmdk-hint">Esc</span>
+      </div>
+      <div class="cmdk-results" id="cmdk-results"></div>
+    </div>`;
+  overlay.addEventListener("click", (e) => { if (e.target === overlay) closeCommandPalette(); });
+  document.body.appendChild(overlay);
+  icons();
+  const input = document.getElementById("cmdk-input");
+  const resultsEl = document.getElementById("cmdk-results");
+  let activeIdx = 0;
+  let flat = [];
+
+  function render() {
+    const { navItems, productItems } = commandPaletteItems(input.value);
+    flat = [...navItems, ...productItems];
+    if (!flat.length) {
+      resultsEl.innerHTML = `<div class="cmdk-empty">No matches</div>`;
+      return;
+    }
+    activeIdx = Math.min(activeIdx, flat.length - 1);
+    let html = "";
+    if (navItems.length) {
+      html += `<div class="cmdk-group-label">Pages</div>` + navItems.map((it, i) => cmdItemHtml(it, i)).join("");
+    }
+    if (productItems.length) {
+      html += `<div class="cmdk-group-label">Products</div>` + productItems.map((it, i) => cmdItemHtml(it, navItems.length + i)).join("");
+    }
+    resultsEl.innerHTML = html;
+    resultsEl.querySelectorAll(".cmdk-item").forEach((el) => {
+      el.addEventListener("click", () => selectItem(Number(el.dataset.idx)));
+      el.addEventListener("mouseenter", () => { activeIdx = Number(el.dataset.idx); highlight(); });
+    });
+    highlight();
+  }
+  function cmdItemHtml(it, idx) {
+    return `<div class="cmdk-item" data-idx="${idx}"><i data-lucide="${it.icon}"></i><span>${escHtml(it.label)}</span><span class="cmdk-item-meta">${escHtml(it.meta)}</span></div>`;
+  }
+  function highlight() {
+    resultsEl.querySelectorAll(".cmdk-item").forEach((el) => {
+      el.classList.toggle("active", Number(el.dataset.idx) === activeIdx);
+    });
+  }
+  function selectItem(idx) {
+    const it = flat[idx];
+    if (!it) return;
+    closeCommandPalette();
+    if (it.type === "nav") navigateTo(it.page);
+    else if (it.type === "product") {
+      if (window.__currentPage !== "pos") navigateTo("pos");
+      setTimeout(() => addToCart(it.product), 60);
+    }
+  }
+  input.addEventListener("input", () => { activeIdx = 0; render(); });
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown") { e.preventDefault(); activeIdx = Math.min(activeIdx + 1, flat.length - 1); highlight(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); activeIdx = Math.max(activeIdx - 1, 0); highlight(); }
+    else if (e.key === "Enter") { e.preventDefault(); selectItem(activeIdx); }
+  });
+  render();
+  input.focus();
+}
+
+async function runBootSplash() {
+  const splash = document.getElementById("boot-splash");
+  const status = document.getElementById("boot-status");
+  if (!splash) return;
+  const ready = await waitForBackend(25);
+  if (status) status.textContent = ready ? "Ready" : "Server is taking longer than usual…";
+  splash.classList.add("fade-out");
+  setTimeout(() => splash.remove(), 450);
+}

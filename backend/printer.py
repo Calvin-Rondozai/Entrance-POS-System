@@ -277,6 +277,16 @@ def build_receipt_bytes(
     if getattr(doc, "notes", None):
         p.text(f"Note: {doc.notes}\n")
 
+    if _as_bool(settings.get("receipt_show_qr"), True):
+        doc_ref = doc.quote_number if is_quote else getattr(doc, "order_number", None)
+        if doc_ref:
+            try:
+                p.set(align="center")
+                p.qr(str(doc_ref), size=6)
+                p.text("\n")
+            except Exception:
+                pass
+
     p.set(align="center")
     closing = quote_footer if is_quote else footer
     if closing:

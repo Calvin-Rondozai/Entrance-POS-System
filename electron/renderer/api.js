@@ -240,6 +240,7 @@ window.entracteAPI = {
   },
   getOrder: (id) => api(`/orders/${id}`),
   printOrder: (id) => api(`/orders/${id}/print`, { method: "POST" }),
+  emailOrder: (id, to) => api(`/orders/${id}/email`, { method: "POST", body: { to }, loadingMessage: "Sending email..." }),
   getDashboard: () => api("/reports/dashboard"),
   getTopProducts: () => api("/reports/top-products"),
   getSalesByDay: (days = 7) => api(`/reports/sales-by-day?days=${days}`),
@@ -267,6 +268,7 @@ window.entracteAPI = {
   createQuotation: (data) => api("/quotations", { method: "POST", body: data, loadingMessage: "Saving quotation..." }),
   updateQuotation: (id, data) => api(`/quotations/${id}`, { method: "PUT", body: data, loadingMessage: "Saving quotation..." }),
   printQuotation: (id) => api(`/quotations/${id}/print`, { method: "POST" }),
+  emailQuotation: (id, to) => api(`/quotations/${id}/email`, { method: "POST", body: { to }, loadingMessage: "Sending email..." }),
   getActivityLogs: (params = {}) => {
     const qs = new URLSearchParams(params).toString();
     return api(`/activity-logs${qs ? "?" + qs : ""}`);

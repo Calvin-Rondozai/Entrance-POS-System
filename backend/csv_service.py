@@ -25,6 +25,9 @@ def import_inventory_csv(db: Session, content: bytes) -> Tuple[int, int, List[st
     errors = 0
     error_msgs = []
 
+    existing_skus = {s for (s,) in db.query(Product.sku).all()}
+    existing_barcodes = {b for (b,) in db.query(Product.barcode).filter(Product.barcode.isnot(None)).all()}
+
     for i, row in enumerate(reader, start=2):
         try:
             row_l = {k.strip().lower(): (v.strip() if v else "") for k, v in row.items()}
@@ -59,10 +62,21 @@ def import_inventory_csv(db: Session, content: bytes) -> Tuple[int, int, List[st
                     existing.is_active = True
             else:
                 barcode = row_l.get("barcode") or None
+                if sku in existing_skus:
+                    errors += 1
+                    error_msgs.append(f"Row {i}: SKU '{sku}' already exists")
+                    continue
+                if barcode and barcode in existing_barcodes:
+                    errors += 1
+                    error_msgs.append(f"Row {i}: barcode '{barcode}' already used by another product")
+                    continue
                 db.add(Product(
                     name=name, sku=sku, barcode=barcode, price=price,
                     stock_quantity=quantity, category_id=cat.id,
                 ))
+                existing_skus.add(sku)
+                if barcode:
+                    existing_barcodes.add(barcode)
             success += 1
         except Exception as e:
             errors += 1

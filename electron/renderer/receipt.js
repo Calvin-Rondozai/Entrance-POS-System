@@ -26,6 +26,24 @@ function fmtMoney(amount, currency) {
   return n < 0 ? `(${formatted})` : formatted;
 }
 
+function qrDataUrl(text) {
+  if (!window.qrcode || !text) return null;
+  try {
+    const qr = window.qrcode(0, "M");
+    qr.addData(String(text));
+    qr.make();
+    return qr.createDataURL(4, 4);
+  } catch {
+    return null;
+  }
+}
+
+function qrBlockHtml(text, label) {
+  const url = qrDataUrl(text);
+  if (!url) return "";
+  return `<div class="rcpt-qr"><img src="${url}" width="88" height="88" alt="QR"><div class="rcpt-qr-label">${esc(label || text)}</div></div>`;
+}
+
 let logoSrc = "ES.png";
 function setLogoDataUrl(url) {
   if (url) logoSrc = url;
@@ -63,6 +81,8 @@ function receiptCssText() {
     ${s} .rcpt-double { text-align: center; font-weight: 700; font-size: 14px; margin: 8px 0; border-top: 2px solid #333; border-bottom: 2px solid #333; padding: 6px 0; }
     ${s} .rcpt-footer { text-align: center; margin-top: 12px; font-size: 11px; white-space: pre-wrap; }
     ${s} .rcpt-note { margin-top: 8px; font-size: 11px; font-style: italic; }
+    ${s} .rcpt-qr { text-align: center; margin-top: 10px; }
+    ${s} .rcpt-qr-label { font-size: 9px; color: #777; margin-top: 4px; }
     ${s} .balanced { color: #16a34a; } ${s} .shortage { color: #dc2626; }
     @media print { ${s} .receipt-paper { box-shadow: none; } }
   `;
@@ -124,6 +144,7 @@ function buildReceiptHtml(doc, settings, cashierName = "") {
   }
 
   if (doc.notes) parts.push(`<div class="rcpt-line rcpt-note">Note: ${esc(doc.notes)}</div>`);
+  if (settings.receipt_show_qr !== false && doc.order_number) parts.push(qrBlockHtml(doc.order_number));
   if (settings.receipt_footer) parts.push(`<div class="rcpt-footer">${esc(settings.receipt_footer)}</div>`);
   if (settings.receipt_brand_line) parts.push(`<div class="rcpt-muted">${esc(settings.receipt_brand_line)}</div>`);
   if (settings.receipt_website) parts.push(`<div class="rcpt-muted">${esc(settings.receipt_website)}</div>`);
@@ -176,6 +197,8 @@ function quotationCssText(pageSize = "a4") {
     ${s} .q-accept-lbl { font-size: ${pageSize === "receipt" ? "8px" : "10px"}; color: #333; white-space: nowrap; }
     ${s} .q-logo-top { text-align: center; margin-bottom: 12px; }
     ${s} .q-logo-top img { max-height: 56px; max-width: 160px; object-fit: contain; }
+    ${s} .rcpt-qr { text-align: center; margin: 10px 0; }
+    ${s} .rcpt-qr-label { font-size: 9px; color: #777; margin-top: 4px; }
     @media print { ${s} .quote-document { box-shadow: none; border: none; } }
   `;
 }
@@ -266,6 +289,7 @@ function buildQuotationHtml(doc, settings, preparedBy = "", pageSize = "a4") {
       </tfoot>
     </table>
     <p class="q-terms">${esc(settings.quote_terms_text || "")}</p>
+    ${settings.receipt_show_qr !== false && doc.quote_number ? qrBlockHtml(doc.quote_number) : ""}
     ${acceptance}
     <p class="q-contact">${esc(settings.quote_contact_line || "")}</p>
     ${settings.quotation_footer ? `<p class="q-footer">${esc(settings.quotation_footer)}</p>` : ""}

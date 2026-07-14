@@ -3,6 +3,10 @@ from typing import Optional, List, Literal
 from pydantic import BaseModel, Field
 
 
+class EmailRequest(BaseModel):
+    to: str
+
+
 class CategoryCreate(BaseModel):
     name: str
     color: str = "#006AFF"
@@ -303,6 +307,13 @@ class SettingsUpdate(BaseModel):
     receipt_show_logo: Optional[bool] = None
     receipt_show_tax: Optional[bool] = None
     receipt_show_payment: Optional[bool] = None
+    receipt_show_qr: Optional[bool] = None
+    smtp_host: Optional[str] = None
+    smtp_port: Optional[int] = None
+    smtp_user: Optional[str] = None
+    smtp_password: Optional[str] = None
+    smtp_from: Optional[str] = None
+    smtp_use_tls: Optional[bool] = None
     quotation_valid_days: Optional[int] = None
     quotation_footer: Optional[str] = None
     quote_title: Optional[str] = None
@@ -331,6 +342,13 @@ class SettingsResponse(BaseModel):
     receipt_show_logo: bool
     receipt_show_tax: bool
     receipt_show_payment: bool
+    receipt_show_qr: bool
+    smtp_host: str
+    smtp_port: int
+    smtp_user: str
+    smtp_from: str
+    smtp_use_tls: bool
+    smtp_configured: bool
     quotation_valid_days: int
     quotation_footer: str
     quote_title: str

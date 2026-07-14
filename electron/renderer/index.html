@@ -7,9 +7,17 @@
   <title>Entracte POS</title>
   <link rel="stylesheet" href="styles.css">
   <script src="vendor/lucide.min.js"></script>
+  <script src="vendor/qrcode.js"></script>
 </head>
 <body>
   <div id="toast-container"></div>
+
+  <div id="boot-splash">
+    <img src="ES.png" alt="">
+    <div class="boot-title">Entracte POS</div>
+    <div class="spinner"></div>
+    <div class="boot-status" id="boot-status">Starting up&hellip;</div>
+  </div>
 
   <div id="app">
     <div id="login-screen" class="login-screen login-v2">
@@ -88,6 +96,9 @@
             <div id="shift-status" class="shift-status hidden"></div>
             <button type="button" class="btn btn-ghost btn-sm w-full hidden" id="sidebar-end-shift">
               <i data-lucide="wallet"></i> <span class="nav-label">End shift</span>
+            </button>
+            <button type="button" class="btn btn-ghost btn-sm w-full" id="sidebar-customer-display">
+              <i data-lucide="monitor"></i> <span class="nav-label">Customer display</span>
             </button>
             <button type="button" class="btn btn-ghost btn-sm w-full" id="logout-btn">
               <i data-lucide="log-out"></i> <span class="nav-label">Sign out</span>
